@@ -7,6 +7,7 @@ use App\Enums\RecipientStatus;
 use App\Models\Campaign;
 use App\Models\CampaignRecipient;
 use App\Models\Contact;
+use App\Models\WhatsAppDevice;
 use Illuminate\View\View;
 
 class DashboardController extends Controller
@@ -26,8 +27,38 @@ class DashboardController extends Controller
         ];
 
         $campaigns = Campaign::latest()->take(5)->get();
-        $wa = $gateway->status();
+        $devices = WhatsAppDevice::allEnsuringDefault();
+        $defaultSession = (string) config('wa.waha.session', 'default');
 
-        return view('dashboard', compact('stats', 'campaigns', 'wa'));
+        $deviceSummaries = [];
+        $connectedCount = 0;
+
+        foreach ($devices as $device) {
+            $status = $device->session_name === $defaultSession
+                ? $gateway->status()
+                : $gateway->status($device->session_name);
+
+            if ($status['connected']) {
+                $connectedCount++;
+                $device->syncPhoneFromGateway($status['raw']);
+            }
+
+            $deviceSummaries[] = [
+                'device' => $device,
+                'connected' => $status['connected'],
+                'status' => $status['status'],
+            ];
+        }
+
+        $wa = [
+            'connected' => $connectedCount > 0,
+            'connected_count' => $connectedCount,
+            'total_count' => count($deviceSummaries),
+            'status' => $connectedCount > 0
+                ? "{$connectedCount} dari ".count($deviceSummaries).' perangkat aktif'
+                : 'Belum ada perangkat terhubung',
+        ];
+
+        return view('dashboard', compact('stats', 'campaigns', 'wa', 'deviceSummaries'));
     }
 }

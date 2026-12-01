@@ -39,5 +39,7 @@ class DatabaseSeeder extends Seeder
                 ['name' => $contact['name'], 'is_active' => true],
             );
         }
+
+        $this->call(WhatsAppDeviceSeeder::class);
     }
 }

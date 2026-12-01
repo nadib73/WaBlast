@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Contracts\WhatsAppGateway;
 use App\Services\WhatsApp\LogGateway;
 use App\Services\WhatsApp\WahaGateway;
+use Illuminate\Foundation\DevCommands;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\ServiceProvider;
 
@@ -29,5 +30,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         Paginator::useBootstrapFive();
+
+        if (is_file(base_path('wa-gateway/server.js'))) {
+            DevCommands::node('gateway', 'wa-gateway');
+        }
     }
 }

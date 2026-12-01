@@ -4,6 +4,7 @@ namespace App\Services\WhatsApp;
 
 use App\Contracts\WhatsAppGateway;
 use App\Support\PhoneNumber;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -21,18 +22,21 @@ class WahaGateway implements WhatsAppGateway
 
     private int $statusTimeout;
 
+    private LocalGatewayProcess $localGateway;
+
     /**
      * Status sesi WAHA yang berarti sesi harus (di)mulai ulang.
      */
     private const RESTARTABLE_STATUSES = ['STOPPED', 'FAILED'];
 
-    public function __construct()
+    public function __construct(?LocalGatewayProcess $localGateway = null)
     {
         $this->baseUrl = rtrim((string) config('wa.waha.base_url'), '/');
         $this->apiKey = (string) config('wa.waha.api_key');
         $this->session = (string) config('wa.waha.session', 'default');
         $this->timeout = (int) config('wa.waha.timeout', 30);
         $this->statusTimeout = (int) config('wa.waha.status_timeout', 5);
+        $this->localGateway = $localGateway ?? new LocalGatewayProcess;
     }
 
     protected function http(?int $timeout = null): PendingRequest
@@ -41,15 +45,45 @@ class WahaGateway implements WhatsAppGateway
 
         return Http::baseUrl($this->baseUrl)
             ->withHeaders(['X-Api-Key' => $this->apiKey])
-            ->connectTimeout(max(1, min(5, $timeout)))
+            ->connectTimeout(max(1, min(3, $timeout)))
             ->timeout($timeout)
             ->acceptJson();
     }
 
-    public function status(): array
+    private function resolveSession(?string $session): string
+    {
+        return $session !== null && $session !== '' ? $session : $this->session;
+    }
+
+    /**
+     * Jalankan request HTTP ke WAHA; bila gagal terhubung ke localhost, nyalakan wa-gateway lokal lalu ulangi sekali.
+     *
+     * @template T
+     *
+     * @param  callable(): T  $callback
+     * @return T
+     */
+    private function withAutoStart(callable $callback): mixed
     {
         try {
-            $response = $this->http($this->statusTimeout)->get('api/sessions/'.urlencode($this->session));
+            return $callback();
+        } catch (ConnectionException $e) {
+            if ($this->localGateway->ensureRunning($this->baseUrl)) {
+                return $callback();
+            }
+
+            throw $e;
+        }
+    }
+
+    public function status(?string $session = null): array
+    {
+        $targetSession = $this->resolveSession($session);
+
+        try {
+            $response = $this->withAutoStart(
+                fn () => $this->http($this->statusTimeout)->get('api/sessions/'.urlencode($targetSession)),
+            );
 
             if ($response->status() === 404) {
                 return ['connected' => false, 'status' => 'Belum ada sesi', 'needs_start' => true, 'raw' => []];
@@ -83,12 +117,16 @@ class WahaGateway implements WhatsAppGateway
         }
     }
 
-    public function qr(): ?string
+    public function qr(?string $session = null): ?string
     {
+        $targetSession = $this->resolveSession($session);
+
         try {
-            $response = $this->http($this->statusTimeout)
-                ->withHeaders(['Accept' => 'image/png'])
-                ->get('api/'.urlencode($this->session).'/auth/qr');
+            $response = $this->withAutoStart(
+                fn () => $this->http($this->statusTimeout)
+                    ->withHeaders(['Accept' => 'image/png'])
+                    ->get('api/'.urlencode($targetSession).'/auth/qr'),
+            );
 
             $contentType = (string) $response->header('Content-Type');
 
@@ -98,16 +136,20 @@ class WahaGateway implements WhatsAppGateway
 
             return null;
         } catch (Throwable $e) {
-            Log::warning('WAHA qr error', ['error' => $e->getMessage()]);
+            Log::warning('WAHA qr error', ['session' => $targetSession, 'error' => $e->getMessage()]);
 
             return null;
         }
     }
 
-    public function start(): array
+    public function start(?string $session = null): array
     {
+        $targetSession = $this->resolveSession($session);
+
         try {
-            $existing = $this->http($this->statusTimeout)->get('api/sessions/'.urlencode($this->session));
+            $existing = $this->withAutoStart(
+                fn () => $this->http($this->statusTimeout)->get('api/sessions/'.urlencode($targetSession)),
+            );
 
             if ($existing->successful()) {
                 $currentStatus = (string) ($existing->json('status') ?? 'UNKNOWN');
@@ -123,10 +165,10 @@ class WahaGateway implements WhatsAppGateway
 
             if ($existing->status() === 404) {
                 $response = $this->http()->post('api/sessions', [
-                    'name' => $this->session,
+                    'name' => $targetSession,
                 ]);
             } else {
-                $response = $this->http()->post('api/sessions/'.urlencode($this->session).'/start');
+                $response = $this->http()->post('api/sessions/'.urlencode($targetSession).'/start');
             }
 
             return [
@@ -145,10 +187,14 @@ class WahaGateway implements WhatsAppGateway
         }
     }
 
-    public function logout(): array
+    public function logout(?string $session = null): array
     {
+        $targetSession = $this->resolveSession($session);
+
         try {
-            $response = $this->http()->post('api/sessions/'.urlencode($this->session).'/logout');
+            $response = $this->withAutoStart(
+                fn () => $this->http()->post('api/sessions/'.urlencode($targetSession).'/logout'),
+            );
 
             if ($response->successful() || $response->status() === 404) {
                 return ['ok' => true, 'message' => 'Sesi berhasil di-logout.'];
@@ -160,16 +206,19 @@ class WahaGateway implements WhatsAppGateway
         }
     }
 
-    public function send(string $phone, string $message): SendResult
+    public function send(string $phone, string $message, ?string $session = null): SendResult
     {
+        $targetSession = $this->resolveSession($session);
         $phone = PhoneNumber::normalize($phone) ?? $phone;
 
         try {
-            $response = $this->http()->post('api/sendText', [
-                'session' => $this->session,
-                'chatId' => PhoneNumber::toChatId($phone),
-                'text' => $message,
-            ]);
+            $response = $this->withAutoStart(
+                fn () => $this->http()->post('api/sendText', [
+                    'session' => $targetSession,
+                    'chatId' => PhoneNumber::toChatId($phone),
+                    'text' => $message,
+                ]),
+            );
 
             if ($response->successful()) {
                 return SendResult::ok((array) ($response->json() ?? []));

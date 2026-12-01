@@ -16,6 +16,7 @@ class Campaign extends Model
     protected $fillable = [
         'name',
         'message_template_id',
+        'whatsapp_device_id',
         'message_body',
         'status',
         'paused_reason',
@@ -49,6 +50,11 @@ class Campaign extends Model
     public function template(): BelongsTo
     {
         return $this->belongsTo(MessageTemplate::class, 'message_template_id');
+    }
+
+    public function device(): BelongsTo
+    {
+        return $this->belongsTo(WhatsAppDevice::class, 'whatsapp_device_id');
     }
 
     public function recipients(): HasMany

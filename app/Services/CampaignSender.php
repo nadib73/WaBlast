@@ -7,6 +7,9 @@ use App\Enums\CampaignStatus;
 use App\Enums\RecipientStatus;
 use App\Models\Campaign;
 use App\Models\CampaignRecipient;
+use App\Models\WhatsAppDevice;
+use App\Services\WhatsApp\SendResult;
+use Illuminate\Database\Eloquent\Collection;
 
 class CampaignSender
 {
@@ -84,22 +87,61 @@ class CampaignSender
             return $this->state($campaign, 'done');
         }
 
+        $candidates = $this->candidateDevices($campaign);
+
+        if ($candidates->isEmpty()) {
+            $campaign->pauseBecause('Tidak ada perangkat WhatsApp yang diaktifkan. Aktifkan minimal satu perangkat di menu Perangkat WA.');
+
+            return $this->state($campaign, 'disconnected');
+        }
+
         $recipient->status = RecipientStatus::Sending;
         $recipient->attempts = $recipient->attempts + 1;
         $recipient->save();
 
-        $result = $this->gateway->send($recipient->phone, $recipient->message);
+        $usedDevice = null;
+        $result = null;
+        $lastError = null;
 
-        if (! $result->ok && ! $this->gateway->status()['connected']) {
+        foreach ($candidates as $device) {
+            $attemptResult = $this->sendViaDevice($device, $recipient->phone, $recipient->message);
+
+            if ($attemptResult->ok) {
+                $usedDevice = $device;
+                $result = $attemptResult;
+
+                break;
+            }
+
+            $deviceStatus = $this->statusOfDevice($device);
+
+            if ($deviceStatus['connected']) {
+                // Perangkat terhubung tetapi nomor tujuan gagal (misal tidak terdaftar di WA)
+                $usedDevice = $device;
+                $result = $attemptResult;
+
+                break;
+            }
+
+            // Perangkat ini terputus; coba perangkat aktif berikutnya dalam antrean rotasi
+            $lastError = $attemptResult->error;
+        }
+
+        if ($usedDevice === null || $result === null) {
             $recipient->status = RecipientStatus::Pending;
             $recipient->save();
 
-            $campaign->pauseBecause('WhatsApp terputus: '.($result->error ?? 'sesi tidak aktif').'. Hubungkan ulang lalu klik Lanjutkan.');
+            $campaign->pauseBecause('WhatsApp terputus: '.($lastError ?? 'sesi tidak aktif').'. Hubungkan ulang lalu klik Lanjutkan.');
 
             return array_merge($this->state($campaign, 'disconnected'), [
-                'error' => $result->error,
+                'error' => $lastError,
             ]);
         }
+
+        $usedDevice->last_used_at = now();
+        $usedDevice->save();
+
+        $recipient->whatsapp_device_id = $usedDevice->id;
 
         if ($result->ok) {
             $recipient->status = RecipientStatus::Sent;
@@ -116,7 +158,59 @@ class CampaignSender
         $campaign->next_send_at = now()->addMilliseconds($nextDelayMs);
         $campaign->refreshCounters();
 
-        return $this->state($campaign, $result->ok ? 'sent' : 'failed', $nextDelayMs);
+        return array_merge(
+            $this->state($campaign, $result->ok ? 'sent' : 'failed', $nextDelayMs),
+            ['device_name' => $usedDevice->name],
+        );
+    }
+
+    /**
+     * Ambil daftar perangkat kandidat pengiriman sesuai konfigurasi pesan (spesifik atau rotasi Round-Robin).
+     *
+     * @return Collection<int, WhatsAppDevice>
+     */
+    private function candidateDevices(Campaign $campaign): Collection
+    {
+        if ($campaign->whatsapp_device_id !== null) {
+            $specific = WhatsAppDevice::find($campaign->whatsapp_device_id);
+
+            return $specific !== null
+                ? new Collection([$specific])
+                : new Collection;
+        }
+
+        WhatsAppDevice::ensureDefault();
+
+        return WhatsAppDevice::active()
+            ->orderByRaw('CASE WHEN last_used_at IS NULL THEN 0 ELSE 1 END ASC')
+            ->orderBy('last_used_at')
+            ->orderBy('id')
+            ->get();
+    }
+
+    private function sendViaDevice(WhatsAppDevice $device, string $phone, string $message): SendResult
+    {
+        $defaultSession = (string) config('wa.waha.session', 'default');
+
+        if ($device->session_name === $defaultSession) {
+            return $this->gateway->send($phone, $message);
+        }
+
+        return $this->gateway->send($phone, $message, $device->session_name);
+    }
+
+    /**
+     * @return array{connected: bool, status: string, needs_start: bool, raw: array<string, mixed>}
+     */
+    private function statusOfDevice(WhatsAppDevice $device): array
+    {
+        $defaultSession = (string) config('wa.waha.session', 'default');
+
+        if ($device->session_name === $defaultSession) {
+            return $this->gateway->status();
+        }
+
+        return $this->gateway->status($device->session_name);
     }
 
     private function randomDelayMs(Campaign $campaign): int
