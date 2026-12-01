@@ -42,4 +42,9 @@ Route::middleware('auth')->group(function () {
     Route::get('whatsapp/status', [WhatsAppConnectionController::class, 'status'])->name('whatsapp.status');
     Route::post('whatsapp/start', [WhatsAppConnectionController::class, 'start'])->name('whatsapp.start');
     Route::post('whatsapp/logout', [WhatsAppConnectionController::class, 'logout'])->name('whatsapp.logout');
+    Route::post('whatsapp/devices', [WhatsAppConnectionController::class, 'storeDevice'])->name('whatsapp.devices.store');
+    Route::post('whatsapp/devices/{device}/start', [WhatsAppConnectionController::class, 'startDevice'])->name('whatsapp.devices.start');
+    Route::post('whatsapp/devices/{device}/logout', [WhatsAppConnectionController::class, 'logoutDevice'])->name('whatsapp.devices.logout');
+    Route::patch('whatsapp/devices/{device}/toggle', [WhatsAppConnectionController::class, 'toggleDevice'])->name('whatsapp.devices.toggle');
+    Route::delete('whatsapp/devices/{device}', [WhatsAppConnectionController::class, 'destroyDevice'])->name('whatsapp.devices.destroy');
 });

@@ -39,6 +39,7 @@
             "@php artisan key:generate",
             "@php artisan migrate --force",
             "npm install --ignore-scripts",
+            "npm --prefix wa-gateway install --ignore-scripts",
             "npm run build"
         ],
         "dev": [

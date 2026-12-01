@@ -41,7 +41,6 @@
                                     </option>
                                 @endforeach
                             </select>
-                            <div class="form-text">Memilih template akan mengisi kotak pesan di bawah secara otomatis (masih bisa Anda sunting).</div>
                         </div>
 
                         <div class="mb-3">
@@ -110,15 +109,32 @@
             <div class="col-lg-4 d-flex flex-column gap-3">
                 <div class="card" data-gsap="card">
                     <div class="card-header d-flex align-items-center gap-2">
+                        <i class="bi bi-phone-flip text-primary"></i>
+                        <span>Perangkat Pengirim</span>
+                    </div>
+                    <div class="card-body">
+                        <select name="whatsapp_device_id" class="form-select">
+                            <option value="" @selected(old('whatsapp_device_id') === null || old('whatsapp_device_id') === '')>
+                                Otomatis — Semua Perangkat Aktif ({{ $devices->where('is_active', true)->count() }})
+                            </option>
+                            @foreach ($devices as $device)
+                                <option value="{{ $device->id }}" @selected((string) old('whatsapp_device_id') === (string) $device->id)>
+                                    {{ $device->name }}{{ $device->formatted_phone ? ' ('.$device->formatted_phone.')' : '' }}{{ ! $device->is_active ? ' — nonaktif' : '' }}
+                                </option>
+                            @endforeach
+                        </select>
+                    </div>
+                </div>
+
+                <div class="card" data-gsap="card">
+                    <div class="card-header d-flex align-items-center gap-2">
                         <i class="bi bi-calendar-check text-primary"></i>
                         <span>Penjadwalan (Opsional)</span>
                     </div>
                     <div class="card-body">
                         <input type="datetime-local" name="scheduled_at" class="form-control"
                                value="{{ old('scheduled_at') }}">
-                        <div class="form-text mt-2">
-                            Kosongkan untuk mulai manual. Bila diisi, pengiriman mulai saat halaman detail dibuka pada atau setelah waktu jadwal.
-                        </div>
+                        <div class="form-text mt-2">Kosongkan bila pesan ingin dimulai secara manual.</div>
                     </div>
                 </div>
 
@@ -140,23 +156,12 @@
                                        value="{{ old('delay_max', config('wa.delay_max')) }}" min="1" max="600" required>
                             </div>
                         </div>
-                        <div class="form-text mt-2">
-                            Sistem memilih jeda acak di antara rentang ini dan menjaganya di server agar aman dari pemblokiran.
-                        </div>
                     </div>
                 </div>
 
-                <div class="card" data-gsap="card">
-                    <div class="card-body">
-                        <div class="d-flex align-items-start gap-2 small text-muted mb-3">
-                            <i class="bi bi-shield-lock text-primary mt-1"></i>
-                            <span>Setelah dibuat, pesan berstatus <strong>Draft</strong> hingga Anda menekan <strong>Mulai Kirim</strong>.</span>
-                        </div>
-                        <button class="btn btn-primary w-100 py-2" type="submit">
-                            <i class="bi bi-check2-circle"></i> Simpan &amp; Buat Pesan
-                        </button>
-                    </div>
-                </div>
+                <button class="btn btn-primary w-100 py-2" type="submit">
+                    <i class="bi bi-check2-circle"></i> Simpan &amp; Buat Pesan
+                </button>
             </div>
         </div>
     </form>

@@ -47,7 +47,7 @@
     </div>
 
     <div class="text-muted small mt-3" style="font-size: 0.76rem;">
-        {{ config('app.name') }} · Pengelola Broadcast WhatsApp Internal
+        &copy; {{ date('Y') }} {{ config('app.name') }}
     </div>
 </div>
 </body>

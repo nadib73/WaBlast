@@ -114,9 +114,9 @@
             </div>
 
             <div class="d-flex align-items-center gap-2">
-                <a href="{{ route('whatsapp.index') }}" class="wb-driver-chip" title="Pengaturan koneksi WhatsApp">
-                    <i class="bi bi-hdd-network text-primary"></i>
-                    <span>Driver: <strong>{{ strtoupper(config('wa.driver')) }}</strong></span>
+                <a href="{{ route('whatsapp.index') }}" class="wb-driver-chip" title="Kelola Perangkat WhatsApp">
+                    <i class="bi bi-whatsapp text-success"></i>
+                    <span>Perangkat WA</span>
                 </a>
             </div>
         </header>

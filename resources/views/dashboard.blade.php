@@ -131,18 +131,28 @@
                     <span>Perangkat WhatsApp</span>
                     <span class="d-inline-flex align-items-center gap-1 small fw-semibold {{ $wa['connected'] ? 'text-success' : 'text-danger' }}">
                         <span class="wb-dot {{ $wa['connected'] ? 'online' : 'offline' }}"></span>
-                        {{ $wa['connected'] ? 'Aktif' : 'Terputus' }}
+                        {{ $wa['connected_count'] ?? ($wa['connected'] ? 1 : 0) }}/{{ $wa['total_count'] ?? 1 }} Aktif
                     </span>
                 </div>
                 <div class="card-body">
-                    <dl class="row small mb-3 gy-2">
-                        <dt class="col-5 text-muted fw-normal">Mode Driver</dt>
-                        <dd class="col-7 text-end mb-0"><code>{{ config('wa.driver') }}</code></dd>
-                        <dt class="col-5 text-muted fw-normal">Status Sesi</dt>
-                        <dd class="col-7 text-end fw-medium mb-0">{{ $wa['status'] }}</dd>
-                    </dl>
+                    @if (! empty($deviceSummaries))
+                        <div class="border rounded-3 px-2 py-1 mb-3 bg-light">
+                            @foreach ($deviceSummaries as $summary)
+                                <div class="d-flex justify-content-between align-items-center py-1 small {{ ! $loop->last ? 'border-bottom' : '' }}">
+                                    <span class="d-flex align-items-center gap-2 text-truncate pe-2">
+                                        <span class="wb-dot {{ $summary['connected'] ? 'online' : 'offline' }}"></span>
+                                        <span class="fw-medium text-truncate">{{ $summary['device']->name }}</span>
+                                    </span>
+                                    <span class="text-muted" style="font-size: 0.75rem;">
+                                        {{ $summary['device']->formatted_phone ?: ($summary['connected'] ? 'Terhubung' : 'Terputus') }}
+                                    </span>
+                                </div>
+                            @endforeach
+                        </div>
+                    @endif
+
                     <a href="{{ route('whatsapp.index') }}" class="btn btn-outline-primary w-100">
-                        Pengaturan Perangkat
+                        Kelola Perangkat
                     </a>
                 </div>
             </div>

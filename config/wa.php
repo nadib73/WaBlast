@@ -23,11 +23,12 @@ return [
     */
 
     'waha' => [
-        'base_url' => env('WAHA_BASE_URL', 'http://localhost:3000'),
+        'base_url' => env('WAHA_BASE_URL', 'http://127.0.0.1:3000'),
         'api_key' => env('WAHA_API_KEY', ''),
         'session' => env('WAHA_SESSION', 'default'),
         'timeout' => (int) env('WAHA_TIMEOUT', 30),
         'status_timeout' => (int) env('WAHA_STATUS_TIMEOUT', 5),
+        'auto_start' => (bool) env('WAHA_AUTO_START', true),
     ],
 
     /*

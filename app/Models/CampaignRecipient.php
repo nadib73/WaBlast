@@ -15,6 +15,7 @@ class CampaignRecipient extends Model
     protected $fillable = [
         'campaign_id',
         'contact_id',
+        'whatsapp_device_id',
         'name',
         'phone',
         'message',
@@ -41,6 +42,11 @@ class CampaignRecipient extends Model
     public function contact(): BelongsTo
     {
         return $this->belongsTo(Contact::class);
+    }
+
+    public function device(): BelongsTo
+    {
+        return $this->belongsTo(WhatsAppDevice::class, 'whatsapp_device_id');
     }
 
     public function getFormattedPhoneAttribute(): string

@@ -141,8 +141,10 @@
                         <dd class="col-6 text-end fw-semibold mb-0">{{ $campaign->delay_min }}–{{ $campaign->delay_max }} detik</dd>
                         <dt class="col-6 text-muted fw-normal">Kuota Harian</dt>
                         <dd class="col-6 text-end fw-semibold mb-0">{{ config('wa.daily_limit') }} pesan</dd>
-                        <dt class="col-6 text-muted fw-normal">Driver Gateway</dt>
-                        <dd class="col-6 text-end mb-0"><code>{{ config('wa.driver') }}</code></dd>
+                        <dt class="col-6 text-muted fw-normal">Perangkat Pengirim</dt>
+                        <dd class="col-6 text-end fw-medium mb-0">
+                            {{ $campaign->device?->name ?? 'Semua Perangkat Aktif' }}
+                        </dd>
                         @if ($campaign->template)
                             <dt class="col-6 text-muted fw-normal">Template</dt>
                             <dd class="col-6 text-end fw-medium mb-0">{{ $campaign->template->name }}</dd>
@@ -193,15 +195,16 @@
                 <i class="bi bi-list-check text-primary"></i>
                 <span>Daftar Penerima</span>
             </span>
-            <span class="small text-muted">Muat ulang halaman untuk memperbarui tabel</span>
+            <span class="small text-muted tabular">{{ number_format($recipients->total()) }} nomor</span>
         </div>
         <div class="table-responsive" data-gsap="rows">
             <table class="table table-hover align-middle">
                 <thead>
                     <tr>
-                        <th style="width: 70px;">ID</th>
+                        <th style="width: 64px;">No</th>
                         <th>Nama</th>
                         <th>Nomor WhatsApp</th>
+                        <th>Perangkat</th>
                         <th>Status</th>
                         <th>Keterangan</th>
                         <th>Waktu</th>
@@ -210,9 +213,10 @@
                 <tbody>
                     @forelse ($recipients as $recipient)
                         <tr>
-                            <td class="text-muted small">#{{ $recipient->id }}</td>
+                            <td class="text-muted small tabular">{{ ($recipients->firstItem() ?? 1) + $loop->index }}</td>
                             <td class="fw-medium">{{ $recipient->name ?: '—' }}</td>
                             <td><code>{{ $recipient->formatted_phone }}</code></td>
+                            <td class="small text-muted">{{ $recipient->device?->name ?: '—' }}</td>
                             <td>
                                 <span class="badge text-bg-{{ $recipient->status->badge() }}">
                                     {{ $recipient->status->label() }}
@@ -225,7 +229,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="6" class="text-center text-muted py-4">Tidak ada penerima.</td>
+                            <td colspan="7" class="text-center text-muted py-4">Tidak ada penerima.</td>
                         </tr>
                     @endforelse
                 </tbody>
@@ -253,7 +257,6 @@
                 const liveLog = document.getElementById('liveLog');
                 const countdownHint = document.getElementById('countdownHint');
                 let stopped = false;
-                let processed = 0;
 
                 function setStatus(label, badge) {
                     if (!statusBadge) return;
@@ -316,12 +319,12 @@
 
                     update(data);
 
+                    const viaLabel = data.device_name ? ' via ' + data.device_name : '';
+
                     if (data.state === 'sent') {
-                        processed++;
-                        log('Pesan ke-' + processed + ' berhasil terkirim.', 'text-success');
+                        log('Pesan ke-' + (data.processed || 1) + ' berhasil terkirim' + viaLabel + '.', 'text-success');
                     } else if (data.state === 'failed') {
-                        processed++;
-                        log('Satu pesan gagal dikirim.', 'text-danger');
+                        log('Pesan ke-' + (data.processed || 1) + ' gagal dikirim' + viaLabel + '.', 'text-danger');
                     } else if (data.state === 'done') {
                         log('Seluruh antrean pesan selesai diproses.', 'text-success');
                         setStatus(data.status_label || 'Selesai', 'success');

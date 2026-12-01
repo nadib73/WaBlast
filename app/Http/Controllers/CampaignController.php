@@ -8,6 +8,7 @@ use App\Enums\RecipientStatus;
 use App\Models\Campaign;
 use App\Models\Contact;
 use App\Models\MessageTemplate;
+use App\Models\WhatsAppDevice;
 use App\Support\MessageRenderer;
 use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
@@ -22,7 +23,7 @@ class CampaignController extends Controller
 {
     public function index(): View
     {
-        $campaigns = Campaign::latest()->paginate(15);
+        $campaigns = Campaign::with('device')->latest()->paginate(15);
 
         return view('campaigns.index', compact('campaigns'));
     }
@@ -31,8 +32,9 @@ class CampaignController extends Controller
     {
         $templates = MessageTemplate::orderBy('name')->get();
         $activeContacts = Contact::active()->count();
+        $devices = WhatsAppDevice::allEnsuringDefault();
 
-        return view('campaigns.create', compact('templates', 'activeContacts'));
+        return view('campaigns.create', compact('templates', 'activeContacts', 'devices'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -40,6 +42,7 @@ class CampaignController extends Controller
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100'],
             'message_template_id' => ['nullable', 'exists:message_templates,id'],
+            'whatsapp_device_id' => ['nullable', 'exists:whatsapp_devices,id'],
             'message_body' => ['nullable', 'string', 'max:5000'],
             'source' => ['required', 'in:contacts,manual'],
             'manual_numbers' => ['nullable', 'string', 'max:20000'],
@@ -48,7 +51,7 @@ class CampaignController extends Controller
             'scheduled_at' => ['nullable', 'date'],
         ]);
 
-        $template = $data['message_template_id']
+        $template = ! empty($data['message_template_id'])
             ? MessageTemplate::find($data['message_template_id'])
             : null;
 
@@ -76,6 +79,7 @@ class CampaignController extends Controller
             $campaign = Campaign::create([
                 'name' => $data['name'],
                 'message_template_id' => $template?->id,
+                'whatsapp_device_id' => ! empty($data['whatsapp_device_id']) ? (int) $data['whatsapp_device_id'] : null,
                 'message_body' => $body,
                 'status' => CampaignStatus::Draft,
                 'delay_min' => $data['delay_min'],
@@ -97,19 +101,27 @@ class CampaignController extends Controller
             ->with('success', 'Pesan dibuat. Klik "Mulai Kirim" untuk memulai.');
     }
 
-    public function show(Campaign $campaign): View
+    public function show(Campaign $campaign, WhatsAppGateway $gateway): View
     {
         if ($campaign->status === CampaignStatus::Draft
             && $campaign->scheduled_at !== null
             && $campaign->scheduled_at->isPast()) {
-            $campaign->status = CampaignStatus::Running;
-            $campaign->started_at = now();
-            $campaign->save();
+            $connection = $this->connectionForCampaign($campaign, $gateway);
+
+            if ($connection['connected']) {
+                $campaign->status = CampaignStatus::Running;
+                $campaign->started_at = now();
+                $campaign->save();
+            } else {
+                $campaign->pauseBecause(
+                    'Jadwal pengiriman tiba namun WhatsApp belum terhubung ('.$connection['status'].'). Hubungkan lalu klik Lanjutkan.',
+                );
+            }
         }
 
-        $campaign->load('template');
+        $campaign->load(['template', 'device']);
 
-        $recipients = $campaign->recipients()->orderBy('id')->paginate(25);
+        $recipients = $campaign->recipients()->with('device')->orderBy('id')->paginate(25);
 
         return view('campaigns.show', compact('campaign', 'recipients'));
     }
@@ -132,10 +144,10 @@ class CampaignController extends Controller
             return back()->with('error', 'Pesan ini sudah selesai. Gunakan "Kirim Ulang yang Gagal" bila perlu.');
         }
 
-        $connection = $gateway->status();
+        $connection = $this->connectionForCampaign($campaign, $gateway);
 
         if (! $connection['connected']) {
-            return back()->with('error', 'WhatsApp belum terhubung ('.$connection['status'].'). Hubungkan dulu di menu Koneksi WA.');
+            return back()->with('error', 'WhatsApp belum terhubung ('.$connection['status'].'). Hubungkan dulu di menu Perangkat WA.');
         }
 
         $campaign->recipients()
@@ -227,11 +239,11 @@ class CampaignController extends Controller
             }
 
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['No', 'Nama', 'Nomor', 'Status', 'Keterangan', 'Waktu']);
+            fputcsv($out, ['No', 'Nama', 'Nomor', 'Perangkat', 'Status', 'Keterangan', 'Waktu']);
 
             $number = 0;
 
-            $campaign->recipients()->orderBy('id')->chunk(500, function ($rows) use ($out, &$number) {
+            $campaign->recipients()->with('device')->orderBy('id')->chunk(500, function ($rows) use ($out, &$number) {
                 foreach ($rows as $recipient) {
                     $number++;
 
@@ -239,6 +251,7 @@ class CampaignController extends Controller
                         $number,
                         $recipient->name ?? '',
                         $recipient->formatted_phone,
+                        $recipient->device?->name ?? '-',
                         $recipient->status->label(),
                         $recipient->error ?? '',
                         $recipient->sent_at?->format('Y-m-d H:i:s')
@@ -249,6 +262,55 @@ class CampaignController extends Controller
 
             fclose($out);
         }, $filename, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /**
+     * Cek apakah perangkat target kampanye (spesifik atau minimal 1 perangkat aktif) sedang terhubung.
+     *
+     * @return array{connected: bool, status: string}
+     */
+    private function connectionForCampaign(Campaign $campaign, WhatsAppGateway $gateway): array
+    {
+        $defaultSession = (string) config('wa.waha.session', 'default');
+
+        if ($campaign->whatsapp_device_id !== null) {
+            $device = WhatsAppDevice::find($campaign->whatsapp_device_id);
+
+            if ($device === null) {
+                return ['connected' => false, 'status' => 'Perangkat tidak ditemukan'];
+            }
+
+            $status = $device->session_name === $defaultSession
+                ? $gateway->status()
+                : $gateway->status($device->session_name);
+
+            return [
+                'connected' => $status['connected'],
+                'status' => $device->name.': '.$status['status'],
+            ];
+        }
+
+        $devices = WhatsAppDevice::allEnsuringDefault()->where('is_active', true)->values();
+
+        if ($devices->isEmpty()) {
+            return ['connected' => false, 'status' => 'Tidak ada perangkat aktif'];
+        }
+
+        $lastStatus = 'Terputus';
+
+        foreach ($devices as $device) {
+            $status = $device->session_name === $defaultSession
+                ? $gateway->status()
+                : $gateway->status($device->session_name);
+
+            if ($status['connected']) {
+                return ['connected' => true, 'status' => $status['status']];
+            }
+
+            $lastStatus = $status['status'];
+        }
+
+        return ['connected' => false, 'status' => $lastStatus];
     }
 
     /**
