@@ -69,6 +69,9 @@ class MultiDeviceWhatsAppTest extends TestCase
                 ->once()
                 ->with('admin-cs-2')
                 ->andReturn(['ok' => true, 'message' => 'Logged out']);
+
+            $mock->shouldReceive('contacts')->zeroOrMoreTimes()->andReturn([]);
+            $mock->shouldReceive('groups')->zeroOrMoreTimes()->andReturn([]);
         });
 
         // 1. Add 2nd device

@@ -77,9 +77,100 @@ async function resolveBaileysVersion() {
 
 /**
  * State per nama sesi:
- * { name, status: 'STARTING' | 'SCAN_QR_CODE' | 'WORKING' | 'STOPPED' | 'FAILED', qr: string|null, sock, starting: bool, me: object|null, reconnectTimer: Timeout|null, disposed: bool }
+ * { name, status: 'STARTING' | 'SCAN_QR_CODE' | 'WORKING' | 'STOPPED' | 'FAILED', qr: string|null, sock, starting: bool, me: object|null, reconnectTimer: Timeout|null, disposed: bool, contacts: Map<string, {id: string, phone: string, name: string|null}> }
  */
 const sessions = new Map();
+
+function contactsFilePath(name) {
+    return path.join(sessionDir(name), 'contacts-cache.json');
+}
+
+function loadCachedContacts(name) {
+    const map = new Map();
+    const filePath = contactsFilePath(name);
+    if (!fs.existsSync(filePath)) {
+        return map;
+    }
+
+    try {
+        const items = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+        if (Array.isArray(items)) {
+            for (const item of items) {
+                if (item?.phone) {
+                    map.set(item.phone, {
+                        id: String(item.id || `${item.phone}@s.whatsapp.net`),
+                        phone: String(item.phone),
+                        name: item.name ? String(item.name) : null,
+                    });
+                }
+            }
+        }
+    } catch {
+        // Abaikan cache korup
+    }
+
+    return map;
+}
+
+function saveCachedContacts(record) {
+    try {
+        const dir = sessionDir(record.name);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(contactsFilePath(record.name), JSON.stringify(Array.from(record.contacts.values())), 'utf8');
+    } catch {
+        // Abaikan kegagalan tulis cache
+    }
+}
+
+function extractContactPhone(contact) {
+    const candidates = [contact?.phoneNumber, contact?.jid, contact?.id];
+    for (const raw of candidates) {
+        if (!raw || typeof raw !== 'string') {
+            continue;
+        }
+        if (raw.endsWith('@g.us') || raw.endsWith('@broadcast') || raw.endsWith('@lid')) {
+            continue;
+        }
+        if (raw.endsWith('@s.whatsapp.net') || raw.endsWith('@c.us')) {
+            const digits = raw.split('@')[0].split(':')[0].replace(/\D+/g, '');
+            if (digits.length >= 8 && digits.length <= 16) {
+                return digits;
+            }
+        }
+    }
+    return null;
+}
+
+function upsertSessionContacts(record, items) {
+    if (!Array.isArray(items) || items.length === 0) {
+        return;
+    }
+
+    let changed = false;
+    for (const item of items) {
+        const phone = extractContactPhone(item);
+        if (!phone) {
+            continue;
+        }
+
+        const existing = record.contacts.get(phone);
+        const incomingName = [item?.name, item?.notify, item?.verifiedName]
+            .find((val) => typeof val === 'string' && val.trim() !== '')
+            ?.trim() || null;
+
+        const nextName = incomingName || existing?.name || null;
+        const nextId = String(item?.phoneNumber || item?.jid || item?.id || existing?.id || `${phone}@s.whatsapp.net`);
+
+        if (!existing || existing.name !== nextName || existing.id !== nextId) {
+            record.contacts.set(phone, { id: nextId, phone, name: nextName });
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        saveCachedContacts(record);
+    }
+}
 
 function sessionDir(name) {
     const safe = name.replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -118,6 +209,7 @@ async function startSession(name = DEFAULT_SESSION) {
         me: null,
         reconnectTimer: null,
         disposed: false,
+        contacts: loadCachedContacts(name),
     };
     sessions.set(name, record);
 
@@ -150,6 +242,24 @@ async function startSession(name = DEFAULT_SESSION) {
         record.starting = false;
 
         sock.ev.on('creds.update', saveCreds);
+
+        sock.ev.on('contacts.upsert', (items) => {
+            if (!record.disposed && record.sock === sock) {
+                upsertSessionContacts(record, items);
+            }
+        });
+
+        sock.ev.on('contacts.update', (items) => {
+            if (!record.disposed && record.sock === sock) {
+                upsertSessionContacts(record, items);
+            }
+        });
+
+        sock.ev.on('messaging-history.set', (history) => {
+            if (!record.disposed && record.sock === sock && Array.isArray(history?.contacts)) {
+                upsertSessionContacts(record, history.contacts);
+            }
+        });
 
         sock.ev.on('connection.update', (update) => {
             if (record.disposed || record.sock !== sock) {
@@ -382,6 +492,40 @@ const server = http.createServer(async (req, res) => {
                 'Cache-Control': 'no-store',
             });
             res.end(pngBuffer);
+            return;
+        }
+
+        // GET /api/:session/contacts
+        const contactsMatch = pathname.match(/^\/api\/([^/]+)\/contacts$/);
+        if (contactsMatch && method === 'GET') {
+            const name = decodeURIComponent(contactsMatch[1]);
+            const record = sessions.get(name);
+            if (!record || record.status !== 'WORKING') {
+                sendJson(res, 422, { message: 'Sesi WhatsApp belum terhubung (WORKING).' });
+                return;
+            }
+            sendJson(res, 200, Array.from(record.contacts.values()));
+            return;
+        }
+
+        // GET /api/:session/groups
+        const groupsMatch = pathname.match(/^\/api\/([^/]+)\/groups$/);
+        if (groupsMatch && method === 'GET') {
+            const name = decodeURIComponent(groupsMatch[1]);
+            const record = sessions.get(name);
+            if (!record || record.status !== 'WORKING' || !record.sock) {
+                sendJson(res, 422, { message: 'Sesi WhatsApp belum terhubung (WORKING).' });
+                return;
+            }
+
+            const participating = await record.sock.groupFetchAllParticipating();
+            const groups = Object.values(participating || {}).map((group) => ({
+                id: String(group.id),
+                subject: String(group.subject || 'Grup Tanpa Nama'),
+                size: Array.isArray(group.participants) ? group.participants.length : Number(group.size || 0),
+            }));
+
+            sendJson(res, 200, groups);
             return;
         }
 

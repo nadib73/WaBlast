@@ -209,7 +209,10 @@ class WahaGateway implements WhatsAppGateway
     public function send(string $phone, string $message, ?string $session = null): SendResult
     {
         $targetSession = $this->resolveSession($session);
-        $phone = PhoneNumber::normalize($phone) ?? $phone;
+
+        if (! PhoneNumber::isJid($phone)) {
+            $phone = PhoneNumber::normalize($phone) ?? $phone;
+        }
 
         try {
             $response = $this->withAutoStart(
@@ -232,6 +235,106 @@ class WahaGateway implements WhatsAppGateway
             return SendResult::fail($error, is_array($body) ? $body : ['body' => $body]);
         } catch (Throwable $e) {
             return SendResult::fail('Tidak dapat terhubung ke WAHA: '.$e->getMessage());
+        }
+    }
+
+    public function contacts(?string $session = null): array
+    {
+        $targetSession = $this->resolveSession($session);
+
+        try {
+            $response = $this->withAutoStart(
+                fn () => $this->http()->get('api/'.urlencode($targetSession).'/contacts'),
+            );
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $items = $response->json();
+
+            if (! is_array($items)) {
+                return [];
+            }
+
+            $contacts = [];
+
+            foreach ($items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+
+                $phone = (string) ($item['phone'] ?? '');
+
+                if ($phone === '') {
+                    continue;
+                }
+
+                $name = isset($item['name']) && is_string($item['name']) && trim($item['name']) !== ''
+                    ? trim($item['name'])
+                    : null;
+
+                $contacts[] = [
+                    'id' => (string) ($item['id'] ?? $phone.'@s.whatsapp.net'),
+                    'phone' => $phone,
+                    'name' => $name,
+                ];
+            }
+
+            return $contacts;
+        } catch (Throwable $e) {
+            Log::warning('WAHA contacts error', ['session' => $targetSession, 'error' => $e->getMessage()]);
+
+            return [];
+        }
+    }
+
+    public function groups(?string $session = null): array
+    {
+        $targetSession = $this->resolveSession($session);
+
+        try {
+            $response = $this->withAutoStart(
+                fn () => $this->http()->get('api/'.urlencode($targetSession).'/groups'),
+            );
+
+            if (! $response->successful()) {
+                return [];
+            }
+
+            $items = $response->json();
+
+            if (! is_array($items)) {
+                return [];
+            }
+
+            $groups = [];
+
+            foreach ($items as $item) {
+                if (! is_array($item)) {
+                    continue;
+                }
+
+                $id = trim((string) ($item['id'] ?? ''));
+
+                if ($id === '' || ! str_ends_with($id, '@g.us')) {
+                    continue;
+                }
+
+                $subject = trim((string) ($item['subject'] ?? $item['name'] ?? ''));
+
+                $groups[] = [
+                    'id' => $id,
+                    'subject' => $subject !== '' ? $subject : 'Grup Tanpa Nama',
+                    'size' => (int) ($item['size'] ?? 0),
+                ];
+            }
+
+            return $groups;
+        } catch (Throwable $e) {
+            Log::warning('WAHA groups error', ['session' => $targetSession, 'error' => $e->getMessage()]);
+
+            return [];
         }
     }
 }

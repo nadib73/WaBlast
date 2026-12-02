@@ -36,7 +36,21 @@ interface WhatsAppGateway
     public function logout(?string $session = null): array;
 
     /**
-     * Kirim pesan teks ke satu nomor.
+     * Kirim pesan teks ke satu nomor atau JID grup.
      */
     public function send(string $phone, string $message, ?string $session = null): SendResult;
+
+    /**
+     * Ambil daftar kontak dari sesi perangkat yang terhubung.
+     *
+     * @return array<int, array{id: string, phone: string, name: ?string}>
+     */
+    public function contacts(?string $session = null): array;
+
+    /**
+     * Ambil daftar grup WhatsApp yang diikuti sesi perangkat yang terhubung.
+     *
+     * @return array<int, array{id: string, subject: string, size: int}>
+     */
+    public function groups(?string $session = null): array;
 }

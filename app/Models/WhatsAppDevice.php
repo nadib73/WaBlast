@@ -24,6 +24,7 @@ class WhatsAppDevice extends Model
         'phone',
         'is_active',
         'last_used_at',
+        'last_synced_at',
     ];
 
     protected function casts(): array
@@ -31,6 +32,7 @@ class WhatsAppDevice extends Model
         return [
             'is_active' => 'boolean',
             'last_used_at' => 'datetime',
+            'last_synced_at' => 'datetime',
         ];
     }
 
@@ -42,6 +44,11 @@ class WhatsAppDevice extends Model
     public function recipients(): HasMany
     {
         return $this->hasMany(CampaignRecipient::class, 'whatsapp_device_id');
+    }
+
+    public function groups(): HasMany
+    {
+        return $this->hasMany(WhatsAppGroup::class, 'whatsapp_device_id');
     }
 
     public function scopeActive(Builder $query): Builder

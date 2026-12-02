@@ -62,6 +62,12 @@
                     </a>
                 </li>
                 <li>
+                    <a class="wb-nav-item {{ request()->routeIs('groups.*') ? 'is-active' : '' }}" href="{{ route('groups.index') }}" title="Grup WhatsApp">
+                        <i class="bi bi-people-fill"></i>
+                        <span class="wb-hide-collapsed">Grup WA</span>
+                    </a>
+                </li>
+                <li>
                     <a class="wb-nav-item {{ request()->routeIs('templates.*') ? 'is-active' : '' }}" href="{{ route('templates.index') }}" title="Template Pesan">
                         <i class="bi bi-card-text"></i>
                         <span class="wb-hide-collapsed">Template Pesan</span>

@@ -56,4 +56,14 @@ class LogGateway implements WhatsAppGateway
 
         return SendResult::ok(['driver' => 'log', 'session' => $resolvedSession]);
     }
+
+    public function contacts(?string $session = null): array
+    {
+        return [];
+    }
+
+    public function groups(?string $session = null): array
+    {
+        return [];
+    }
 }

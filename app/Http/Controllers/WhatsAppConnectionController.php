@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Contracts\WhatsAppGateway;
 use App\Models\WhatsAppDevice;
+use App\Services\WhatsApp\DeviceSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -11,7 +12,7 @@ use Illuminate\View\View;
 
 class WhatsAppConnectionController extends Controller
 {
-    public function index(WhatsAppGateway $gateway): View
+    public function index(WhatsAppGateway $gateway, DeviceSyncService $syncService): View
     {
         $driver = (string) config('wa.driver');
         $devices = WhatsAppDevice::allEnsuringDefault();
@@ -34,7 +35,13 @@ class WhatsAppConnectionController extends Controller
             if ($status['connected']) {
                 $connectedCount++;
                 $device->syncPhoneFromGateway($status['raw']);
+
+                if ($driver === 'waha' && $device->last_synced_at === null) {
+                    $syncService->sync($device);
+                }
             }
+
+            $device->loadCount('groups');
 
             $deviceCards[] = [
                 'device' => $device,
@@ -49,7 +56,7 @@ class WhatsAppConnectionController extends Controller
     /**
      * Endpoint polling untuk halaman koneksi: mendukung mode single default maupun seluruh perangkat (?all=1).
      */
-    public function status(Request $request, WhatsAppGateway $gateway): JsonResponse
+    public function status(Request $request, WhatsAppGateway $gateway, DeviceSyncService $syncService): JsonResponse
     {
         $driver = (string) config('wa.driver');
 
@@ -64,6 +71,10 @@ class WhatsAppConnectionController extends Controller
                 if ($status['connected']) {
                     $connectedCount++;
                     $device->syncPhoneFromGateway($status['raw']);
+
+                    if ($driver === 'waha' && $device->last_synced_at === null) {
+                        $syncService->sync($device);
+                    }
                 }
 
                 $items[] = [
@@ -151,11 +162,31 @@ class WhatsAppConnectionController extends Controller
 
         if ($result['ok']) {
             $device->phone = null;
+            $device->last_synced_at = null;
             $device->save();
+            $device->groups()->delete();
         }
 
         return redirect()->route('whatsapp.index')
             ->with($result['ok'] ? 'success' : 'error', "[{$device->name}] ".$result['message']);
+    }
+
+    public function syncDevice(WhatsAppDevice $device, WhatsAppGateway $gateway, DeviceSyncService $syncService): RedirectResponse
+    {
+        $status = $this->statusOf($gateway, $device);
+
+        if (! $status['connected']) {
+            return redirect()->route('whatsapp.index')
+                ->with('error', "[{$device->name}] Perangkat belum terhubung. Hubungkan terlebih dahulu sebelum sinkronisasi.");
+        }
+
+        $summary = $syncService->sync($device);
+
+        return redirect()->route('whatsapp.index')
+            ->with(
+                'success',
+                "[{$device->name}] Sinkronisasi selesai: {$summary['contacts_added']} kontak baru, {$summary['contacts_updated']} kontak diperbarui, {$summary['groups_synced']} grup ditemukan.",
+            );
     }
 
     public function toggleDevice(WhatsAppDevice $device): RedirectResponse
