@@ -106,6 +106,13 @@
                                             <span class="text-muted">Dinonaktifkan</span>
                                         @endif
                                     </dd>
+
+                                    <dt class="col-5 text-muted fw-normal">Grup WA</dt>
+                                    <dd class="col-7 mb-0">
+                                        <a href="{{ route('groups.index', ['device_id' => $device->id]) }}" class="text-decoration-none fw-semibold">
+                                            {{ number_format($device->groups_count ?? 0) }} grup
+                                        </a>
+                                    </dd>
                                 </dl>
                             </div>
 
@@ -148,6 +155,12 @@
                                             </button>
                                         </form>
                                     @else
+                                        <form method="POST" action="{{ route('whatsapp.devices.sync', $device) }}">
+                                            @csrf
+                                            <button class="btn btn-sm btn-outline-primary" type="submit">
+                                                <i class="bi bi-arrow-repeat"></i> Sync Kontak &amp; Grup
+                                            </button>
+                                        </form>
                                         <form method="POST" action="{{ route('whatsapp.devices.logout', $device) }}"
                                               onsubmit="return confirm('Putuskan tautan WhatsApp untuk {{ $device->name }}?')">
                                             @csrf

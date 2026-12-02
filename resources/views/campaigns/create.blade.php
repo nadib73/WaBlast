@@ -75,8 +75,8 @@
                     </div>
                     <div class="card-body">
                         <div class="row g-2 mb-3">
-                            <div class="col-sm-6">
-                                <label class="p-3 rounded-3 border w-100 d-flex align-items-start gap-2" style="cursor: pointer;" for="sourceContacts">
+                            <div class="col-sm-4">
+                                <label class="p-3 rounded-3 border w-100 d-flex align-items-start gap-2 h-100" style="cursor: pointer;" for="sourceContacts">
                                     <input class="form-check-input mt-1" type="radio" name="source" id="sourceContacts" value="contacts"
                                            @checked(old('source', 'contacts') === 'contacts')>
                                     <span>
@@ -85,8 +85,18 @@
                                     </span>
                                 </label>
                             </div>
-                            <div class="col-sm-6">
-                                <label class="p-3 rounded-3 border w-100 d-flex align-items-start gap-2" style="cursor: pointer;" for="sourceManual">
+                            <div class="col-sm-4">
+                                <label class="p-3 rounded-3 border w-100 d-flex align-items-start gap-2 h-100" style="cursor: pointer;" for="sourceGroups">
+                                    <input class="form-check-input mt-1" type="radio" name="source" id="sourceGroups" value="groups"
+                                           @checked(old('source') === 'groups')>
+                                    <span>
+                                        <span class="d-block fw-semibold">Grup WhatsApp</span>
+                                        <span class="small text-muted">{{ number_format($groups->count()) }} grup tersedia</span>
+                                    </span>
+                                </label>
+                            </div>
+                            <div class="col-sm-4">
+                                <label class="p-3 rounded-3 border w-100 d-flex align-items-start gap-2 h-100" style="cursor: pointer;" for="sourceManual">
                                     <input class="form-check-input mt-1" type="radio" name="source" id="sourceManual" value="manual"
                                            @checked(old('source') === 'manual')>
                                     <span>
@@ -95,6 +105,38 @@
                                     </span>
                                 </label>
                             </div>
+                        </div>
+
+                        <div id="groupsWrapper" class="mb-3 {{ old('source') === 'groups' ? '' : 'd-none' }}">
+                            @if ($groups->isEmpty())
+                                <div class="alert alert-light border mb-0 small">
+                                    Belum ada grup WhatsApp yang tersinkronisasi. Tautkan perangkat di menu
+                                    <a href="{{ route('whatsapp.index') }}">Perangkat WA</a> lalu klik <strong>Sync Kontak &amp; Grup</strong>.
+                                </div>
+                            @else
+                                <div class="d-flex justify-content-between align-items-center mb-2">
+                                    <span class="small fw-semibold">Pilih Grup Penerima</span>
+                                    <div class="d-flex gap-2">
+                                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2" id="selectAllGroups">Pilih Semua</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2" id="clearAllGroups">Kosongkan</button>
+                                    </div>
+                                </div>
+                                <div class="border rounded-3 p-2" style="max-height: 240px; overflow-y: auto;">
+                                    @php($oldGroupIds = array_map('intval', (array) old('group_ids', [])))
+                                    @foreach ($groups as $group)
+                                        <label class="d-flex align-items-center justify-content-between gap-2 p-2 rounded-2 hover-bg-light mb-1" style="cursor: pointer;">
+                                            <span class="d-flex align-items-center gap-2">
+                                                <input class="form-check-input group-checkbox m-0" type="checkbox" name="group_ids[]"
+                                                       value="{{ $group->id }}" @checked(in_array($group->id, $oldGroupIds, true))>
+                                                <span class="fw-medium">{{ $group->name }}</span>
+                                            </span>
+                                            <span class="small text-muted">
+                                                {{ $group->device?->name ?? 'Perangkat' }} · {{ number_format($group->participants_count) }} anggota
+                                            </span>
+                                        </label>
+                                    @endforeach
+                                </div>
+                            @endif
                         </div>
 
                         <div id="manualWrapper" class="{{ old('source') === 'manual' ? '' : 'd-none' }}">
@@ -172,14 +214,29 @@
         (function () {
             const radios = document.querySelectorAll('input[name="source"]');
             const wrapper = document.getElementById('manualWrapper');
+            const groupsWrapper = document.getElementById('groupsWrapper');
             const select = document.getElementById('templateSelect');
             const textarea = document.getElementById('messageBody');
             const preview = document.getElementById('liveBubblePreview');
 
             function toggleSource() {
                 const checked = document.querySelector('input[name="source"]:checked');
-                wrapper.classList.toggle('d-none', !checked || checked.value !== 'manual');
+                const val = checked ? checked.value : '';
+                wrapper?.classList.toggle('d-none', val !== 'manual');
+                groupsWrapper?.classList.toggle('d-none', val !== 'groups');
             }
+
+            document.getElementById('selectAllGroups')?.addEventListener('click', () => {
+                document.querySelectorAll('.group-checkbox').forEach((cb) => {
+                    cb.checked = true;
+                });
+            });
+
+            document.getElementById('clearAllGroups')?.addEventListener('click', () => {
+                document.querySelectorAll('.group-checkbox').forEach((cb) => {
+                    cb.checked = false;
+                });
+            });
 
             function renderPreview() {
                 let raw = textarea.value.trim();

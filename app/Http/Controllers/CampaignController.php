@@ -9,6 +9,7 @@ use App\Models\Campaign;
 use App\Models\Contact;
 use App\Models\MessageTemplate;
 use App\Models\WhatsAppDevice;
+use App\Models\WhatsAppGroup;
 use App\Support\MessageRenderer;
 use App\Support\PhoneNumber;
 use Illuminate\Http\RedirectResponse;
@@ -32,9 +33,10 @@ class CampaignController extends Controller
     {
         $templates = MessageTemplate::orderBy('name')->get();
         $activeContacts = Contact::active()->count();
+        $groups = WhatsAppGroup::with('device')->active()->orderBy('name')->get();
         $devices = WhatsAppDevice::allEnsuringDefault();
 
-        return view('campaigns.create', compact('templates', 'activeContacts', 'devices'));
+        return view('campaigns.create', compact('templates', 'activeContacts', 'groups', 'devices'));
     }
 
     public function store(Request $request): RedirectResponse
@@ -44,7 +46,9 @@ class CampaignController extends Controller
             'message_template_id' => ['nullable', 'exists:message_templates,id'],
             'whatsapp_device_id' => ['nullable', 'exists:whatsapp_devices,id'],
             'message_body' => ['nullable', 'string', 'max:5000'],
-            'source' => ['required', 'in:contacts,manual'],
+            'source' => ['required', 'in:contacts,groups,manual'],
+            'group_ids' => ['nullable', 'array'],
+            'group_ids.*' => ['integer', 'exists:whatsapp_groups,id'],
             'manual_numbers' => ['nullable', 'string', 'max:20000'],
             'delay_min' => ['required', 'integer', 'min:1', 'max:600'],
             'delay_max' => ['required', 'integer', 'min:1', 'max:600', 'gte:delay_min'],
@@ -67,7 +71,12 @@ class CampaignController extends Controller
                 ->withInput();
         }
 
-        $recipients = $this->buildRecipients($data['source'], $data['manual_numbers'] ?? '', $body);
+        $recipients = $this->buildRecipients(
+            $data['source'],
+            $data['manual_numbers'] ?? '',
+            $body,
+            $data['group_ids'] ?? [],
+        );
 
         if ($recipients === []) {
             return back()
@@ -314,9 +323,10 @@ class CampaignController extends Controller
     }
 
     /**
+     * @param  array<int, int|string>  $groupIds
      * @return array<int, array<string, mixed>>
      */
-    private function buildRecipients(string $source, string $manual, string $body): array
+    private function buildRecipients(string $source, string $manual, string $body, array $groupIds = []): array
     {
         $rows = [];
         $seen = [];
@@ -331,6 +341,25 @@ class CampaignController extends Controller
 
                 $seen[$phone] = true;
                 $rows[] = $this->recipientRow($contact->id, $contact->name, $phone, $body);
+            }
+
+            return $rows;
+        }
+
+        if ($source === 'groups') {
+            $ids = array_values(array_unique(array_map('intval', $groupIds)));
+
+            if ($ids === []) {
+                return [];
+            }
+
+            foreach (WhatsAppGroup::active()->whereIn('id', $ids)->orderBy('name')->cursor() as $group) {
+                if (isset($seen[$group->jid])) {
+                    continue;
+                }
+
+                $seen[$group->jid] = true;
+                $rows[] = $this->recipientRow(null, $group->name, $group->jid, $body);
             }
 
             return $rows;

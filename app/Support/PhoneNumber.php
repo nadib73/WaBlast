@@ -40,11 +40,29 @@ class PhoneNumber
         return self::normalize($raw) !== null;
     }
 
+    public static function isJid(string $value): bool
+    {
+        return str_ends_with($value, '@g.us')
+            || str_ends_with($value, '@s.whatsapp.net')
+            || str_ends_with($value, '@c.us')
+            || str_ends_with($value, '@lid');
+    }
+
+    public static function isGroupJid(string $value): bool
+    {
+        return str_ends_with($value, '@g.us');
+    }
+
     /**
-     * Ubah nomor menjadi chat id WhatsApp, contoh: 628123456789@c.us
+     * Ubah nomor menjadi chat id WhatsApp, contoh: 628123456789@c.us.
+     * Bila sudah berupa JID (misal grup @g.us), kembalikan apa adanya.
      */
     public static function toChatId(string $phone): string
     {
+        if (self::isJid($phone)) {
+            return $phone;
+        }
+
         $normalized = self::normalize($phone) ?? $phone;
 
         return $normalized.'@c.us';
